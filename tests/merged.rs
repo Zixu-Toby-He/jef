@@ -523,7 +523,7 @@ fn delete_yes_deletes_merged_branches_and_keeps_unmerged_ones() {
     let expected = "\n  Total: 3 branches in 2 repositories\n  alpha (2)\n    local (1)\n      - feat\n    remote (1)\n      - origin/feat\n\n  beta (1)\n    remote (1)\n      - origin/other\n";
     assert!(deleted_part(&out).starts_with(expected), "{out}");
     refute_has(&out, "Working directory");
-    assert_has(&out, "Summary: 2 done, 0 failed, 1 skipped");
+    assert_has(&out, "Summary: 3 deleted, 0 could not be deleted, 0 kept");
     assert!(!has_local(&f, "alpha", "feat"));
     assert!(!origin_has_branch(&f, "alpha", "feat"));
     assert!(!origin_has_branch(&f, "beta", "other"));
@@ -592,7 +592,7 @@ fn dry_run_prints_the_plan_and_changes_nothing_even_with_yes() {
     );
     refute_has(&out, "Working directory");
     refute_has(&out, "[y/N]");
-    assert_has(&out, "Summary: 2 done, 0 failed, 1 skipped");
+    assert_has(&out, "Summary: 3 to delete, 0 kept");
     assert_eq!(refs_snapshot(&f), before);
 }
 
@@ -622,7 +622,7 @@ fn branches_that_could_not_be_deleted_are_marked() {
         "{out}"
     );
     refute_has(&out, "changed since scan");
-    assert_has(&out, "Summary: 0 done, 1 failed");
+    assert_has(&out, "Summary: 1 deleted, 1 could not be deleted, 0 kept");
     assert!(!has_local(&f, "alpha", "feat"));
     assert!(origin_has_branch(&f, "alpha", "feat"));
 }
@@ -766,7 +766,7 @@ fn a_remote_branch_pushed_to_after_the_scan_is_kept() {
     refute_has(&out, "could not delete");
     assert!(origin_has_branch(&f, "alpha", "moved"));
     assert!(!origin_has_branch(&f, "alpha", "still"));
-    assert_has(&out, "Summary: 1 done, 0 failed, 2 skipped");
+    assert_has(&out, "Summary: 1 deleted, 0 could not be deleted, 1 kept");
 }
 
 #[cfg(unix)]
@@ -970,4 +970,33 @@ fn kept_branches_are_listed_but_not_counted_when_deleting() {
     assert_line(result, "      - feat (checked out, kept)");
     assert!(!has_local(&f, "alpha", "old"));
     assert!(has_local(&f, "alpha", "feat"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_summary_counts_branches_when_some_are_refused() {
+    let f = Fixture::new();
+    for repo in ["alpha", "beta"] {
+        merged_remote_branch(&f, repo, "one");
+        merged_remote_only_branch(&f, repo, "locked");
+        reject_deleting(&f, repo, "locked");
+    }
+    merged_local_branch(&f, "gamma", "kept");
+    f.checkout("gamma", "kept");
+    let (code, out, _) = run(&f, &["merged", "-D", "-y"]);
+    assert_eq!(code, 3, "{out}");
+    // per repository: local one, origin/one deleted, origin/locked refused
+    assert_has(&out, "Summary: 4 deleted, 2 could not be deleted, 1 kept");
+    assert_line(deleted_part(&out), "  Total: 4 branches in 2 repositories");
+}
+
+#[test]
+fn the_dry_run_summary_counts_branches() {
+    let f = Fixture::new();
+    merged_local_branch(&f, "alpha", "old");
+    merged_local_branch(&f, "alpha", "feat");
+    f.checkout("alpha", "feat");
+    let (code, out, _) = run(&f, &["merged", "-D", "-n", "-l"]);
+    assert_eq!(code, 0, "{out}");
+    assert_has(&out, "Summary: 1 to delete, 1 kept");
 }

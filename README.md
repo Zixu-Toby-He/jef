@@ -371,7 +371,7 @@ Merges `<source>` into `<target>` in every repository that has both. Repositorie
 ```sh
 jef merged [-l] [-r] [-D] [-n] [-y] [--include-empty]
 ```
-Lists branches already merged into `default_branch`. By default it looks at local and remote (origin) branches; `-l` and `-r` narrow it to one. `-D, --delete` deletes them after confirmation (with `-n` it only shows them, with `-y` it does not ask). `--include-empty` also deletes branches that have no commits of their own. Protected branches are never listed. Needs `default_branch`.
+Lists branches already merged into `default_branch`. By default it looks at local and remote (origin) branches; `-l` and `-r` narrow it to one. `-D, --delete` deletes them after confirmation (with `-n` it only shows them, with `-y` it does not ask). `--include-empty` also deletes branches that have no commits of their own. Protected branches are never listed. Needs `default_branch`. With `-D`, the progress line counts the branches deleted so far, and the summary counts branches: `Summary: 77 deleted, 2 could not be deleted, 3 kept` (dry run: `Summary: 77 to delete, 3 kept`). A branch origin refuses to delete (for example a protected one) doesn't stop the others.
 ```text
 Branches: local
 Repositories: all

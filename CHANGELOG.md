@@ -2,6 +2,16 @@
 
 All notable changes to jef are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- `jef merged -D` and its dry run end with a summary in branches, such as `Summary: 77 deleted, 2 could not be deleted, 3 kept` (it used to count repositories, so a run that deleted 77 branches could say `0 done` when every repository had one refused branch).
+
+### Added
+
+- The progress line counts the branches deleted while `jef merged -D` deletes (`23/77 branches deleted alpha`) and the tabs opened while `jef compare` opens them.
+
 ## 1.1.2 - 2026-12-22
 
 ### Fixed

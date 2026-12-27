@@ -16,10 +16,10 @@ use crate::error::{Error, Result};
 use crate::git::Git;
 use crate::parallel::{Counts, Outcome};
 use crate::repos::Repo;
-use crate::ui::color::{self, RED, YELLOW};
+use crate::ui::color::{self, GREEN, RED, YELLOW};
 use crate::ui::confirm::confirm;
-use crate::ui::report;
 use crate::ui::tree::{Group, Item, Node};
+use crate::ui::{progress, report};
 
 /// Why a merged branch is listed but not deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +213,6 @@ pub fn run(ctx: &Context, args: &MergedArgs) -> Result<()> {
         let mut first = true;
         for (repo, scan) in repos.iter().zip(&scans) {
             if !scan.shown() {
-                counts.add(Outcome::Skipped);
                 continue;
             }
             if !first {
@@ -231,14 +230,11 @@ pub fn run(ctx: &Context, args: &MergedArgs) -> Result<()> {
                     Counting::Deletable
                 )
             );
-            counts.add(if scan.fetch_failed {
-                Outcome::Failed
-            } else if scan.deletable() > 0 {
-                Outcome::Done
-            } else {
-                Outcome::Skipped
-            });
         }
+        if !found {
+            println!("\nNo merged branches found");
+        }
+        return finish_branches(&scans, true);
     } else {
         let branch_count: usize = scans.iter().map(Scan::deletable).sum();
         let repo_count = scans.iter().filter(|s| s.deletable() > 0).count();
@@ -279,19 +275,23 @@ pub fn run(ctx: &Context, args: &MergedArgs) -> Result<()> {
             println!();
         }
         // delete everywhere first: the Total line counts what was deleted
-        let outcomes: Vec<Option<Outcome>> = repos
-            .iter()
-            .zip(scans.iter_mut())
-            .map(|(repo, scan)| scan.shown().then(|| delete_repo(repo, scan)))
-            .collect();
+        {
+            let _progress = progress::start_counting(branch_count, "branches deleted");
+            for (repo, scan) in repos.iter().zip(scans.iter_mut()) {
+                if scan.deletable() > 0 {
+                    progress::working(&repo.name);
+                    delete_repo(repo, scan);
+                    progress::idle(&repo.name);
+                }
+            }
+        }
         println!("Deleted merged branches:");
         print_total("  ", &scans, Counting::Deleted);
         let mut first = true;
-        for ((repo, scan), outcome) in repos.iter().zip(&scans).zip(outcomes) {
-            let Some(outcome) = outcome else {
-                counts.add(Outcome::Skipped);
+        for (repo, scan) in repos.iter().zip(&scans) {
+            if !scan.shown() {
                 continue;
-            };
+            }
             if !first {
                 println!();
             }
@@ -307,8 +307,11 @@ pub fn run(ctx: &Context, args: &MergedArgs) -> Result<()> {
                     Counting::Deleted
                 )
             );
-            counts.add(outcome);
         }
+        if !found {
+            println!("\nNo merged branches found");
+        }
+        return finish_branches(&scans, false);
     }
 
     if !found {
@@ -468,12 +471,54 @@ fn scan_repo(repo: &Repo, s: &Settings) -> Scan {
     scan
 }
 
+/// The summary of `--delete` in branches (`dry_run`: what would be deleted); exit 3 when a
+/// branch could not be deleted or a fetch failed.
+fn finish_branches(scans: &[Scan], dry_run: bool) -> Result<()> {
+    let branches = || scans.iter().flat_map(|s| s.local.iter().chain(&s.remote));
+    let count = |f: &dyn Fn(&Branch) -> bool| branches().filter(|b| f(b)).count();
+    let unfetched = scans.iter().filter(|s| s.fetch_failed).count();
+    let refused = count(&|b| b.fate == Some(Fate::Failed));
+    let kept = count(&|b| b.kept.is_some() || b.fate == Some(Fate::Changed));
+    let mut line = if dry_run {
+        format!(
+            "Summary: {}, {}",
+            color::paint(GREEN, format!("{} to delete", count(&Branch::deletable))),
+            color::paint(YELLOW, format!("{kept} kept")),
+        )
+    } else {
+        let refused_text = format!("{refused} could not be deleted");
+        format!(
+            "Summary: {}, {}, {}",
+            color::paint(
+                GREEN,
+                format!("{} deleted", count(&|b| b.fate == Some(Fate::Deleted)))
+            ),
+            if refused > 0 {
+                color::paint(RED, refused_text)
+            } else {
+                refused_text
+            },
+            color::paint(YELLOW, format!("{kept} kept")),
+        )
+    };
+    if unfetched > 0 {
+        let text = format!(
+            "{} could not be fetched",
+            plural(unfetched, "repository", "repositories")
+        );
+        line.push_str(&format!(", {}", color::paint(RED, text)));
+    }
+    println!("\n{line}");
+    if refused + unfetched > 0 {
+        return Err(Error::RepoFailures(refused + unfetched));
+    }
+    Ok(())
+}
+
 /// Delete the deletable branches of one repository as a compare-and-delete, recording each
-/// branch's fate in the scan. Returns the repository's outcome.
-fn delete_repo(repo: &Repo, scan: &mut Scan) -> Outcome {
+/// branch's fate in the scan and stepping the progress line.
+fn delete_repo(repo: &Repo, scan: &mut Scan) {
     let git = Git::new(&repo.path);
-    let mut failed = scan.fetch_failed;
-    let mut deleted = false;
 
     for branch in scan.local.iter_mut().filter(|b| b.deletable()) {
         let full = format!("refs/heads/{}", branch.name);
@@ -493,6 +538,7 @@ fn delete_repo(repo: &Repo, scan: &mut Scan) -> Outcome {
             }
         };
         branch.fate = Some(fate);
+        progress::step(1, usize::from(fate == Fate::Deleted));
     }
 
     let targets: Vec<usize> = (0..scan.remote.len())
@@ -508,27 +554,21 @@ fn delete_repo(repo: &Repo, scan: &mut Scan) -> Outcome {
             .copied()
             .filter(|&i| scan.remote[i].fate == Some(Fate::Failed))
             .collect();
+        let settled = targets.len() - left.len();
+        let deleted = targets
+            .iter()
+            .filter(|&&i| scan.remote[i].fate == Some(Fate::Deleted))
+            .count();
+        progress::step(settled, deleted);
         if targets.len() > 1 {
             for i in left {
                 let output = push_delete(&git, scan.remote.as_slice(), &[i]);
                 settle_remote(&git, &mut scan.remote, &[i], &output);
+                progress::step(1, usize::from(scan.remote[i].fate == Some(Fate::Deleted)));
             }
+        } else {
+            progress::step(left.len(), 0);
         }
-    }
-
-    for b in scan.local.iter().chain(&scan.remote) {
-        match b.fate {
-            Some(Fate::Deleted) => deleted = true,
-            Some(Fate::Failed) => failed = true,
-            _ => {}
-        }
-    }
-    if failed {
-        Outcome::Failed
-    } else if deleted {
-        Outcome::Done
-    } else {
-        Outcome::Skipped
     }
 }
 

@@ -1,5 +1,6 @@
 //! The progress line on stderr: a spinner, a bar, "N/M" and the repositories being worked on,
-//! for example `⠹ [██████░░░░░░░░░░░░░░] 3/10 api, web`.
+//! for example `⠹ [██████░░░░░░░░░░░░░░] 3/10 api, web`. It can also count other items with a
+//! label, such as `23/77 branches deleted alpha` ([`start_counting`]).
 //!
 //! It is drawn only while [`Parallel::run`](crate::parallel::Parallel::run) works through the
 //! repositories, only when stderr is a terminal, and not with `--no-progress` or `TERM=dumb`.
@@ -33,6 +34,10 @@ pub fn disable() {
 struct State {
     total: usize,
     finished: usize,
+    /// What the count after the bar is, when not repositories finished (e.g. "branches deleted").
+    label: Option<String>,
+    /// The labelled count (with `label`); the bar still fills with `finished`.
+    counted: usize,
     running: Vec<String>,
     frame: usize,
     /// Nesting depth of [`suspend`]; nothing is drawn while above 0.
@@ -54,6 +59,16 @@ pub struct Progress {
 /// Show the progress line for `total` repositories, when stderr is a terminal and progress is
 /// not turned off. `None` when nothing is shown (also when a line is already up).
 pub fn start(total: usize) -> Option<Progress> {
+    start_with(total, None)
+}
+
+/// Show the progress line for `total` items other than repositories, such as branches to
+/// delete: the bar fills with [`step`]'s handled items and "N/M <label>" shows its counted ones.
+pub fn start_counting(total: usize, label: &str) -> Option<Progress> {
+    start_with(total, Some(label.to_string()))
+}
+
+fn start_with(total: usize, label: Option<String>) -> Option<Progress> {
     if DISABLED.load(Ordering::SeqCst)
         || total == 0
         || !io::stderr().is_terminal()
@@ -68,6 +83,7 @@ pub fn start(total: usize) -> Option<Progress> {
         }
         *state = Some(State {
             total,
+            label,
             ..State::default()
         });
         redraw(&mut state);
@@ -106,21 +122,45 @@ impl Drop for Progress {
 
 /// Work on `name` started.
 pub fn started(name: &str) {
-    let mut state = lock();
-    if let Some(s) = state.as_mut() {
-        s.running.push(name.to_string());
-    }
-    redraw(&mut state);
+    working(name);
 }
 
-/// Work on `name` finished.
+/// Work on `name` finished: one more of the total done.
 pub fn finished(name: &str) {
-    let mut state = lock();
-    if let Some(s) = state.as_mut() {
+    update(|s| {
         if let Some(i) = s.running.iter().position(|n| n == name) {
             s.running.remove(i);
         }
         s.finished = (s.finished + 1).min(s.total);
+    });
+}
+
+/// Show `name` as being worked on, without counting anything (with [`start_counting`]).
+pub fn working(name: &str) {
+    update(|s| s.running.push(name.to_string()));
+}
+
+/// Stop showing `name` as being worked on, without counting anything.
+pub fn idle(name: &str) {
+    update(|s| {
+        if let Some(i) = s.running.iter().position(|n| n == name) {
+            s.running.remove(i);
+        }
+    });
+}
+
+/// `handled` more items are done, `counted` of them toward the labelled count.
+pub fn step(handled: usize, counted: usize) {
+    update(|s| {
+        s.finished = (s.finished + handled).min(s.total);
+        s.counted = (s.counted + counted).min(s.total);
+    });
+}
+
+fn update(f: impl FnOnce(&mut State)) {
+    let mut state = lock();
+    if let Some(s) = state.as_mut() {
+        f(s);
     }
     redraw(&mut state);
 }
@@ -206,13 +246,15 @@ fn render(s: &State, width: usize) -> String {
         .unwrap_or(0)
         .min(BAR_WIDTH);
     let mut line = format!(
-        "{} [{}{}] {}/{}",
+        "{} [{}{}] ",
         SPINNER[s.frame % SPINNER.len()],
         "█".repeat(filled),
         "░".repeat(BAR_WIDTH - filled),
-        s.finished,
-        s.total
     );
+    match &s.label {
+        Some(label) => line.push_str(&format!("{}/{} {label}", s.counted, s.total)),
+        None => line.push_str(&format!("{}/{}", s.finished, s.total)),
+    }
     if !s.running.is_empty() {
         line.push(' ');
         line.push_str(&s.running.join(", "));
@@ -251,6 +293,17 @@ mod tests {
         assert_eq!(
             render(&state(4, 4, &[]), 80),
             "⠋ [████████████████████] 4/4"
+        );
+    }
+
+    #[test]
+    fn labelled_count() {
+        let mut s = state(4, 2, &["alpha"]);
+        s.label = Some("branches deleted".into());
+        s.counted = 1;
+        assert_eq!(
+            render(&s, 80),
+            "⠋ [██████████░░░░░░░░░░] 1/4 branches deleted alpha"
         );
     }
 

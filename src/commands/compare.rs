@@ -14,7 +14,7 @@ use crate::git::{check_branch_name, Git};
 use crate::out::Out;
 use crate::parallel::{Counts, Outcome};
 use crate::repos::Repo;
-use crate::ui::{browser, report};
+use crate::ui::{browser, progress, report};
 
 /// What one repository's lookup found.
 enum Plan {
@@ -55,6 +55,12 @@ pub fn run(ctx: &Context, args: &CompareArgs) -> Result<()> {
     });
 
     let mut counts = Counts::default();
+    let to_open = plans.iter().filter(|p| matches!(p, Plan::Open(_))).count();
+    let _progress = if args.dry_run {
+        None
+    } else {
+        progress::start_counting(to_open, "tabs opened")
+    };
     for (repo, plan) in workspace.repos.iter().zip(plans) {
         let mut out = Out::streaming();
         report::repo_header(&mut out, &repo.name);
@@ -71,16 +77,22 @@ pub fn run(ctx: &Context, args: &CompareArgs) -> Result<()> {
                 out.line(format!("Would open {url}"));
                 Outcome::Done
             }
-            Plan::Open(url) => match browser::open(&url) {
-                Ok(()) => {
-                    out.line(format!("Opened {url}"));
-                    Outcome::Done
+            Plan::Open(url) => {
+                progress::working(&repo.name);
+                let opened = browser::open(&url);
+                progress::idle(&repo.name);
+                progress::step(1, usize::from(opened.is_ok()));
+                match opened {
+                    Ok(()) => {
+                        out.line(format!("Opened {url}"));
+                        Outcome::Done
+                    }
+                    Err(e) => {
+                        out.line(format!("Could not open {url}: {e}"));
+                        Outcome::Failed
+                    }
                 }
-                Err(e) => {
-                    out.line(format!("Could not open {url}: {e}"));
-                    Outcome::Failed
-                }
-            },
+            }
         };
         counts.add(outcome);
     }

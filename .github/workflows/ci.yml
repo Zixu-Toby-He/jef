@@ -45,3 +45,14 @@ jobs:
 
       - name: Doc tests
         run: cargo test --doc
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.88.0
+
+      - name: Build with the minimum supported Rust version
+        run: cargo build --locked

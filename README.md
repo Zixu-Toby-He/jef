@@ -180,7 +180,7 @@ cargo install jef --locked
 ```
 
 ### Building from source
-Needs a current stable Rust toolchain (see [rustup](https://rustup.rs)).
+Needs Rust 1.88 or newer (see [rustup](https://rustup.rs)) and the committed `Cargo.lock` (`--locked`).
 ```sh
 git clone https://github.com/shateelahmed/jef
 cd jef

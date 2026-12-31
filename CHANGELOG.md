@@ -2,6 +2,12 @@
 
 All notable changes to jef are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `Cargo.toml` declares `rust-version = "1.88"`, so `cargo install jef` on an older toolchain fails with a clear message instead of a compile error, and CI checks that the crate still builds with `cargo build --locked` on Rust 1.88.0.
+
 ## 1.1.3 - 2026-12-28
 
 ### Changed

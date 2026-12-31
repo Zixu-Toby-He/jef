@@ -184,7 +184,7 @@ Needs Rust 1.88 or newer (see [rustup](https://rustup.rs)) and the committed `Ca
 ```sh
 git clone https://github.com/shateelahmed/jef
 cd jef
-cargo build --release
+cargo build --release --locked
 ./target/release/jef --version
 ```
 

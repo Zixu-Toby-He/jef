@@ -153,6 +153,9 @@ pub enum Command {
     Merged(MergedArgs),
     /// Run each repository's command from the [migrate] table (e.g. its database migration)
     Migrate(MigrateArgs),
+    /// Open a pull request (GitHub, with gh) or merge request (GitLab, with glab) in every repository
+    #[command(visible_alias = "mr")]
+    Pr(PrArgs),
     /// Fetch and pull a branch in every repository whose remote has it
     Pull(BranchArg),
     /// Push a branch to origin in every repository that has it locally
@@ -186,6 +189,7 @@ impl Command {
             Command::Merge(_) => "merge",
             Command::Merged(_) => "merged",
             Command::Migrate(_) => "migrate",
+            Command::Pr(_) => "pr",
             Command::Pull(_) => "pull",
             Command::Push(_) => "push",
             Command::Rebase(_) => "rebase",
@@ -204,6 +208,7 @@ impl Command {
             Command::Fetch
             | Command::Find(_)
             | Command::Compare(_)
+            | Command::Pr(_)
             | Command::Status(_)
             | Command::Merged(_)
             | Command::Sync(_) => cpus(),
@@ -319,6 +324,55 @@ pub struct CompareArgs {
     /// Print the URLs without opening them
     #[arg(short = 'n', long = "dry-run")]
     pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PrArgs {
+    /// Branch to open the requests from
+    pub branch: String,
+    /// Branch to merge into (default: default_branch from the config, else each repository's
+    /// origin HEAD branch, else main, else master)
+    pub base: Option<String>,
+    /// Title (default: the subject of the branch's latest commit)
+    #[arg(long, value_name = "TEXT")]
+    pub title: Option<String>,
+    /// Description (default: none)
+    #[arg(long, value_name = "TEXT")]
+    pub body: Option<String>,
+    /// Reviewers, comma-separated usernames (default: none)
+    #[arg(long, value_name = "USERS")]
+    pub reviewer: Option<String>,
+    /// Assignees, comma-separated usernames, or 'none' (default: yourself)
+    #[arg(long, value_name = "USERS")]
+    pub assignee: Option<String>,
+    /// Open the requests as drafts (default: no)
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub draft: Option<bool>,
+    /// Labels, comma-separated (default: none)
+    #[arg(long, value_name = "LABELS")]
+    pub label: Option<String>,
+    /// GitLab: squash commits when merging (default: yes)
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub squash: Option<bool>,
+    /// GitLab: delete the source branch when merging (default: yes)
+    #[arg(long = "delete-branch", value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub delete_branch: Option<bool>,
+    /// GitHub: turn on auto-merge with squash and branch deletion; it merges by itself once
+    /// approvals and checks pass (default: no)
+    #[arg(long = "auto-merge", value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub auto_merge: Option<bool>,
+    /// Push the branch to origin where it is only local, without asking
+    #[arg(long)]
+    pub push: bool,
+    /// Open each new request in the browser
+    #[arg(long)]
+    pub open: bool,
+    /// Show the plan and the commands without pushing or creating anything
+    #[arg(short = 'n', long = "dry-run")]
+    pub dry_run: bool,
+    /// Don't ask: take the defaults for anything not given, and don't push unless --push
+    #[arg(short = 'y', long = "yes")]
+    pub yes: bool,
 }
 
 #[derive(Debug, Args)]

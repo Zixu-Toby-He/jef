@@ -11,6 +11,7 @@ pub mod find;
 pub mod merge;
 pub mod merged;
 pub mod migrate;
+pub mod pr;
 pub mod pull;
 pub mod push;
 pub mod rebase;
@@ -38,6 +39,7 @@ pub fn dispatch(cli: &Cli) -> Result<()> {
         Command::Merge(args) => merge::run(&ctx()?, args),
         Command::Merged(args) => merged::run(&ctx()?, args),
         Command::Migrate(args) => migrate::run(&ctx()?, args),
+        Command::Pr(args) => pr::run(&ctx()?, args),
         Command::Pull(args) => pull::run(&ctx()?, args),
         Command::Push(args) => push::run(&ctx()?, args),
         Command::Rebase(args) => rebase::run(&ctx()?, args),

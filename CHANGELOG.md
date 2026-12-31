@@ -2,6 +2,12 @@
 
 All notable changes to jef are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `jef pr <branch> [base]` (alias `jef mr`) opens a GitHub pull request (with `gh`) or a GitLab merge request (with `glab`) in every repository, after asking once for the title, description, reviewers, assignees (yourself by default), draft, labels and merge options. It checks first that the tools are installed and logged in, offers to push a branch that is only local, skips repositories that already have an open request, and `-n` prints the commands without changing anything. On GitHub, squash and branch deletion are set by turning on auto-merge.
+
 ## 1.1.4 - 2026-12-31
 
 ### Added

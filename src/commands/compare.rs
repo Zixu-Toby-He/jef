@@ -11,6 +11,7 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::forge;
 use crate::git::{check_branch_name, Git};
+use crate::origin::{self, Problem};
 use crate::out::Out;
 use crate::parallel::{Counts, Outcome};
 use crate::repos::Repo;
@@ -102,52 +103,15 @@ pub fn run(ctx: &Context, args: &CompareArgs) -> Result<()> {
 /// Find the base, check origin has both branches and build the URL.
 fn plan(repo: &Repo, branch: &str, base: Option<&str>, forges: &BTreeMap<String, String>) -> Plan {
     let git = Git::new(&repo.path);
-    // the raw setting: `git remote get-url` would apply url.<base>.insteadOf rewriting
-    let Some(remote) = git
-        .stdout(["config", "--get", "remote.origin.url"])
-        .filter(|u| !u.is_empty())
-    else {
-        return Plan::Skip("no origin remote".to_string());
+    let found = match origin::lookup(&git, branch, base, forges) {
+        Ok(found) => found,
+        Err(Problem::Skip(reason)) => return Plan::Skip(reason),
+        Err(Problem::Fail(reason)) => return Plan::Fail(reason),
     };
-    let web = match forge::web(&remote) {
-        Ok(web) => web,
-        Err(e) => return Plan::Skip(e.to_string()),
+    let Some(base) = found.base.clone() else {
+        return Plan::Skip("origin has no default branch (no HEAD, main or master)".to_string());
     };
-    let kind = match forge::kind(&web.host, forges) {
-        Ok(kind) => kind,
-        Err(e) => return Plan::Skip(e.to_string()),
-    };
-
-    let mut refs = vec![format!("refs/heads/{branch}")];
-    match base {
-        Some(base) => refs.push(format!("refs/heads/{base}")),
-        None => refs.extend([
-            "HEAD".to_string(),
-            "refs/heads/main".to_string(),
-            "refs/heads/master".to_string(),
-        ]),
-    }
-    let mut ls_args = vec!["ls-remote".to_string(), "--symref".to_string()];
-    ls_args.push("origin".to_string());
-    ls_args.extend(refs);
-    let listing = match git.output(&ls_args) {
-        Ok(out) if out.success => out.stdout,
-        _ => return Plan::Fail("Could not reach origin".to_string()),
-    };
-    let heads = remote_heads(&listing);
-
-    let base = match base {
-        Some(base) => base.to_string(),
-        None => match default_base(&git, &listing, &heads) {
-            Some(base) => base,
-            None => {
-                return Plan::Skip(
-                    "origin has no default branch (no HEAD, main or master)".to_string(),
-                )
-            }
-        },
-    };
-    if !heads.iter().any(|h| h == branch) {
+    if !found.has(branch) {
         return Plan::Skip(format!("{branch} is not on origin"));
     }
     if base == branch {
@@ -155,62 +119,8 @@ fn plan(repo: &Repo, branch: &str, base: Option<&str>, forges: &BTreeMap<String,
             "{branch} is the branch it would be compared against"
         ));
     }
-    if !heads.contains(&base) {
+    if !found.has(&base) {
         return Plan::Skip(format!("{base} is not on origin"));
     }
-    Plan::Open(forge::compare_url(&web, kind, branch, &base))
-}
-
-/// The branch names in `git ls-remote` output.
-fn remote_heads(listing: &str) -> Vec<String> {
-    listing
-        .lines()
-        .filter_map(|line| line.split('\t').nth(1))
-        .filter_map(|r| r.strip_prefix("refs/heads/"))
-        .map(str::to_string)
-        .collect()
-}
-
-/// The repository's default branch: the local origin/HEAD, else origin's HEAD from the
-/// listing, else `main`, else `master` (whichever origin has).
-fn default_base(git: &Git, listing: &str, heads: &[String]) -> Option<String> {
-    let local = git
-        .stdout([
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            "refs/remotes/origin/HEAD",
-        ])
-        .and_then(|r| r.strip_prefix("origin/").map(str::to_string))
-        .filter(|r| !r.is_empty());
-    let remote_head = || {
-        listing.lines().find_map(|line| {
-            let (target, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
-            (name == "HEAD")
-                .then(|| target.strip_prefix("refs/heads/").map(str::to_string))
-                .flatten()
-        })
-    };
-    let has = |name: &str| heads.iter().any(|h| h == name);
-    local.or_else(remote_head).or_else(|| {
-        ["main", "master"]
-            .into_iter()
-            .find(|b| has(b))
-            .map(str::to_string)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const LISTING: &str = "ref: refs/heads/trunk\tHEAD\n\
-        1111111111111111111111111111111111111111\tHEAD\n\
-        2222222222222222222222222222222222222222\trefs/heads/feature/x\n\
-        3333333333333333333333333333333333333333\trefs/heads/master\n";
-
-    #[test]
-    fn heads_from_listing() {
-        assert_eq!(remote_heads(LISTING), ["feature/x", "master"]);
-    }
+    Plan::Open(forge::compare_url(&found.web, found.kind, branch, &base))
 }

@@ -212,7 +212,7 @@ Keys:
 - `protected_branches`: branch names or glob patterns that `merged` never lists or deletes. The default branch and origin's HEAD branch are always protected.
 - `skip_dirs`: directory names every command skips (exact names).
 - `[migrate]`: one command per repository directory name, used by `migrate`.
-- `[forges]`: the kind of git host (`github`, `gitlab` or `bitbucket`) by host name, used by `compare`. Only needed for hosts whose name doesn't say it: `github.com`, `bitbucket.org` and hosts with `gitlab` in their name are recognised.
+- `[forges]`: the kind of git host (`github`, `gitlab` or `bitbucket`) by host name, used by `compare` and `pr`. Only needed for hosts whose name doesn't say it: `github.com`, `bitbucket.org` and hosts with `gitlab` in their name are recognised.
 
 Example (see also [config.example.toml](config.example.toml)):
 
@@ -233,7 +233,8 @@ Environment variables:
 - `JEF_TARGET_DIR`: the target directory, overriding `target_dir`. `-d` overrides both.
 - `JEF_CONFIG`: the config file to use instead of the default location.
 - `NO_COLOR`: any non-empty value turns colour off.
-- `JEF_BROWSER`: the program `compare` opens URLs with, instead of the system default.
+- `JEF_BROWSER`: the program `compare` and `pr --open` open URLs with, instead of the system default.
+- `JEF_GH`, `JEF_GLAB`: the programs `pr` runs instead of `gh` and `glab`.
 
 Config commands:
 - `jef config path`: print the config file path.
@@ -255,7 +256,7 @@ These work before or after the command, for every command:
   jef status --repo=api --repo=web
   ```
   An unknown name is a usage error (exit 2) that is reported before anything runs.
-- `-j, --jobs N`: process up to N repositories at once. The default is the number of CPUs for `fetch`, `find`, `compare`, `status`, `merged` and `sync`, and 1 for every other command. Output is always printed in repository order.
+- `-j, --jobs N`: process up to N repositories at once. The default is the number of CPUs for `fetch`, `find`, `compare`, `pr`, `status`, `merged` and `sync`, and 1 for every other command. Output is always printed in repository order.
 - `--no-color`: never colour the output.
 - `--no-progress`: never show the progress line. On a terminal, jef shows a spinner, a bar and the repositories being worked on (`⠹ [██████░░░░░░░░░░░░░░] 3/10 api, web`) on stderr while it works, and clears it before printing anything. It is never shown when stderr is not a terminal.
 - `-h, --help` and `-V, --version`.
@@ -279,6 +280,7 @@ Most commands print a banner, a `Working directory <name>` header per repository
 | [`merge`](#merge) | Merge one branch into another, or `--abort` a merge |
 | [`merged`](#merged) | List, and optionally delete, branches already merged into the default branch |
 | [`migrate`](#migrate) | Run each repository's own command, such as a database migration |
+| [`pr`](#pr) | Open a pull or merge request for a branch in every repository (`mr` is an alias) |
 | [`pull`](#pull) | Pull a branch wherever origin has it |
 | [`push`](#push) | Push a branch wherever it exists locally |
 | [`rebase`](#rebase) | Rebase one branch onto another, optionally force-pushing it |
@@ -403,6 +405,37 @@ Working directory api
 Would run: echo migrating
 
 Summary: 1 done, 0 failed, 2 skipped
+```
+
+### pr
+```sh
+jef pr <branch> [base] [-n] [-y] [--title T] [--body B] [--reviewer U] [--assignee U|none] [--draft]
+       [--label L] [--squash[=false]] [--delete-branch[=false]] [--auto-merge] [--push] [--open]
+```
+Opens a pull request (GitHub, with [`gh`](https://cli.github.com)) or a merge request (GitLab, with [`glab`](https://gitlab.com/gitlab-org/cli)) from `<branch>` into `[base]` in every repository. `jef mr` is the same command. `[base]` is found as for `compare`, and the host kind comes from the origin URL and `[forges]`.
+
+- **Tools:** before anything else, jef checks that every tool the repositories need is installed and logged in to each host. If not, it prints how to install it or log in and stops (exit 1). It never installs anything.
+- **Skipped:** Bitbucket and unknown hosts (with the compare URL), repositories where origin lacks the base, where the branch is nowhere, and where an open request from the branch into the base already exists (with its URL).
+- **Branch only local:** jef offers to push it with `git push -u origin <branch>`. `--push` answers yes; with `-y` and no `--push` those repositories are skipped.
+- **Questions:** asked once for all repositories: title (default: the subject of the branch's latest commit), description, reviewers, assignees (default: yourself; `none` for nobody), draft, labels. GitLab also asks whether to squash and to delete the source branch when merging (both default yes). GitHub asks whether to turn on auto-merge with squash and branch deletion, which merges by itself once approvals and checks pass (default no). Every question has a flag, and `-y` takes the defaults for the rest.
+- **Result:** jef shows the plan and asks before pushing or opening anything. `-n` prints the exact `git`/`gh`/`glab` commands and changes nothing. `--open` opens each new request in the browser. A failed request makes the exit code 3; an auto-merge GitHub refuses is only a warning.
+```sh
+jef pr feature/login -y --title "Add login" --reviewer ana
+```
+```text
+Working directory api
+Will open a pull request into main
+
+Working directory web
+Will open a merge request into develop
+
+Working directory api
+Opened https://github.com/acme/api/pull/12
+
+Working directory web
+Opened https://gitlab.example.com/team/web/-/merge_requests/34
+
+Summary: 2 created, 0 failed, 0 skipped
 ```
 
 ### pull
